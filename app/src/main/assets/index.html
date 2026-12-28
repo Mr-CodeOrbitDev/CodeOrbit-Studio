@@ -1,0 +1,99 @@
+<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:sans-serif;background:#fff;color:#12263f}
+header{position:sticky;top:0;background:#0A6FE0;color:#fff;padding:14px 16px;font-size:19px;font-weight:700}
+main{padding:14px;display:grid;gap:10px}
+button,input,textarea,.row{font:inherit;border-radius:14px;padding:12px;border:1px solid #0A6FE0;background:#fff;color:#0A6FE0;width:100%}
+.go{background:#0A6FE0;color:#fff;border-radius:30px}
+.row{background:#f0f6fd;border:0;text-align:left;color:#12263f;overflow-wrap:anywhere}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tool{padding:20px 8px}.tool img{display:block;width:44px;height:44px;margin:0 auto 8px}
+pre{background:#0d2340;color:#dbeafe;padding:12px;border-radius:14px;overflow:auto;max-height:40vh;font-size:12px}
+iframe{width:100%;height:55vh;border:2px solid #0A6FE0;border-radius:18px}
+.busy{animation:p 1s infinite alternate}@keyframes p{to{box-shadow:0 0 18px #3399f3}}
+</style>
+<header id="t"></header><main id="m"></main>
+<script>
+const $=id=>document.getElementById(id), get=k=>localStorage[k]||'';
+let stack=[];
+function el(tag,txt,fn,cls){const e=document.createElement(tag);if(txt)e.textContent=txt;if(fn)e.onclick=fn;if(cls)e.className=cls;$('m').append(e);return e}
+function field(hint,val,tag='input'){const e=el(tag);e.placeholder=hint;e.value=val||'';return e}
+async function show(fn,push=true){if(push)stack.push(fn);$('m').textContent='';try{await fn()}catch(e){el('div',e.message,null,'row')}}
+function back(){if(stack.length<2)return false;stack.pop();show(stack.at(-1),false);return true}
+const title=s=>$('t').textContent=s;
+async function api(url,key,opt={}){
+  if(!get(key))throw Error('Add your '+key+' token in Settings first.');
+  const r=await fetch(url,{...opt,headers:{Authorization:'Bearer '+get(key),'Content-Type':'application/json'},cache:'no-store'});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw Error(r.status+': '+(d.message||d.error?.message||'request failed'));
+  return d}
+const gh=(p,o)=>api('https://api.github.com'+p,'github',o);
+
+const tools=[['GitHub','github.com',repos],['Vercel','vercel.com',vercel],['Supabase','supabase.com',supa],['Render','render.com',render],
+['Netlify','app.netlify.com'],['Cloudflare','dash.cloudflare.com'],['Firebase','console.firebase.google.com'],['Railway','railway.app']];
+function home(){title('CodeOrbit Studio');const g=el('div','',null,'grid');
+  for(const [n,d,fn] of tools){const b=el('button','',()=>fn?show(fn):location.href='https://'+d,'tool');const i=new Image();i.src='https://'+d+'/favicon.ico';i.alt='';b.append(i,n);g.append(b)}
+  el('button','Settings',()=>show(settings),'go')}
+function settings(){title('Settings');
+  const f=['github','vercel','supabase','render','gemini','model'].map(k=>{el('div',k);const i=field(k,get(k)||(k=='model'?'gemini-3.8-flash':''));if(k!='model')i.type='password';return[k,i]});
+  el('button','Save',()=>{f.forEach(([k,i])=>localStorage[k]=i.value.trim());back()},'go')}
+
+async function repos(){title('Repositories');
+  for(const r of await gh('/user/repos?sort=updated&per_page=100'))el('button',r.full_name,()=>show(()=>files(r,'')),'row')}
+async function files(r,path){title(path||r.name);
+  el('button','Preview and AI editor',()=>show(()=>editor(r,'index.html')),'go');
+  el('button','Open on GitHub (issues, PRs, Actions)',()=>location.href=r.html_url);
+  for(const f of await gh(`/repos/${r.full_name}/contents/${encodeURI(path)}`))
+    el('button',(f.type=='dir'?'📁 ':'📄 ')+f.name,()=>show(()=>f.type=='dir'?files(r,f.path):editor(r,f.path)),'row')}
+
+const dec=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g,'')),c=>c.charCodeAt(0)));
+const enc=s=>{let b='';new TextEncoder().encode(s).forEach(c=>b+=String.fromCharCode(c));return btoa(b)};
+async function editor(r,first){title(r.name);
+  const path=field('File path, e.g. index.html',first), url=field('Live site URL',get('url:'+r.full_name)||r.homepage);
+  const frame=el('iframe');
+  const live=()=>{localStorage['url:'+r.full_name]=url.value;frame.removeAttribute('srcdoc');frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-forms');frame.src=url.value||'about:blank'};
+  const draft=code=>{frame.setAttribute('sandbox','allow-scripts');frame.srcdoc=(url.value?`<base href="${encodeURI(url.value)}">`:'')+code};
+  el('button','Preview',live,'go');
+  const ask=field('Tell the AI what to change in this file',"",'textarea'), run=el('button','Run AI',null,'go'), push=el('button','Push to GitHub'), note=el('div'), view=el('pre');
+  let sha,code='',ready=false;
+  async function load(){ready=false;const f=await gh(`/repos/${r.full_name}/contents/${encodeURI(path.value)}`);sha=f.sha;code=dec(f.content);view.textContent=code}
+  path.onchange=()=>load().catch(e=>note.textContent=e.message);
+  run.onclick=async()=>{
+    if(!get('gemini'))return note.textContent='Add your Gemini key in Settings.';
+    run.disabled=true;ready=false;frame.classList.add('busy');note.textContent='AI is writing…';
+    try{
+      await load();
+      const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${get('model')||'gemini-3.8-flash'}:streamGenerateContent?alt=sse`,{method:'POST',headers:{'x-goog-api-key':get('gemini'),'Content-Type':'application/json'},
+        body:JSON.stringify({contents:[{parts:[{text:`Edit the file ${path.value}. Request: ${ask.value}\nReturn ONLY the complete new file, no markdown fences.\n\n${code}`}]}]})});
+      if(!res.ok)throw Error('AI error '+res.status+': check key, model or free limit.');
+      const rd=res.body.getReader(),td=new TextDecoder();let buf='',out='',end='',last=0;
+      for(;;){const{done,value}=await rd.read();if(done)break;
+        buf+=td.decode(value,{stream:true});const lines=buf.split('\n');buf=lines.pop();
+        for(const l of lines)if(l.startsWith('data:')){const c=JSON.parse(l.slice(5)).candidates?.[0];out+=c?.content?.parts?.map(p=>p.thought?'':p.text||'').join('')||'';end=c?.finishReason||end}
+        view.textContent=out;view.scrollTop=view.scrollHeight;
+        if(path.value.endsWith('.html')&&Date.now()-last>700){draft(out);last=Date.now()}}
+      if(end!='STOP'||!out)throw Error('AI reply was incomplete, nothing to push.');
+      code=out.replace(/^```\w*\n|\n```\s*$/g,'');view.textContent=code;ready=true;
+      if(path.value.endsWith('.html'))draft(code);
+      note.textContent='Check the code and preview, then push.';
+    }catch(e){note.textContent=e.message}
+    run.disabled=false;frame.classList.remove('busy')};
+  push.onclick=async()=>{
+    if(!ready)return note.textContent='Run the AI first.';
+    if(!confirm('Push '+path.value+' to '+r.full_name+'?'))return;
+    try{const d=await gh(`/repos/${r.full_name}/contents/${encodeURI(path.value)}`,{method:'PUT',body:JSON.stringify({message:'AI: '+ask.value.slice(0,60),content:enc(code),sha})});
+      sha=d.content.sha;ready=false;note.textContent='Pushed. Tap Preview after the deploy finishes.'}catch(e){note.textContent=e.message}};
+  live();await load()}
+
+async function vercel(){title('Vercel');
+  for(const p of (await api('https://api.vercel.com/v9/projects','vercel')).projects)el('button',p.name,()=>show(()=>{title(p.name);
+    const k=field('ENV name'),v=field('ENV value');
+    el('button','Save env variable',async()=>{try{await api(`https://api.vercel.com/v10/projects/${p.id}/env?upsert=true`,'vercel',{method:'POST',body:JSON.stringify({key:k.value,value:v.value,type:'encrypted',target:['production','preview']})});alert('Saved. Redeploy to apply.')}catch(e){alert(e.message)}},'go')}),'row')}
+async function supa(){title('Supabase');
+  for(const p of await api('https://api.supabase.com/v1/projects','supabase'))el('button',p.name,()=>show(()=>{title(p.name);
+    const q=field('SQL query','','textarea'),o=el('pre');
+    const b=el('button','Run SQL',async()=>{if(!confirm('Run this SQL on '+p.name+'?'))return;try{o.textContent=JSON.stringify(await api(`https://api.supabase.com/v1/projects/${p.id}/database/query`,'supabase',{method:'POST',body:JSON.stringify({query:q.value})}),null,2)}catch(e){o.textContent=e.message}},'go');$('m').append(b,o)}),'row')}
+async function render(){title('Render');
+  for(const {service:s} of await api('https://api.render.com/v1/services?limit=50','render'))el('button',s.name+' (tap to deploy)',async()=>{if(!confirm('Deploy '+s.name+'?'))return;try{await api(`https://api.render.com/v1/services/${s.id}/deploys`,'render',{method:'POST',body:'{}'});alert('Deploy started')}catch(e){alert(e.message)}},'row')}
+show(home);
+</script>
