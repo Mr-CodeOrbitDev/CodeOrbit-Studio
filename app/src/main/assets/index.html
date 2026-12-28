@@ -23,6 +23,8 @@ body{padding-bottom:76px;background:#f4f8fe}header{background:#0A6FE0}
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-radius:24px 24px 0 0;box-shadow:0 -4px 18px #0a6fe026;padding:8px}nav button{border:0;background:none;font-weight:700}
 body.dark{background:#071426}.dark nav{background:#0f2442}.dark .hero button{background:#fff;color:#0A6FE0}.dark nav button{background:none}
 @media(prefers-reduced-motion:reduce){.orbit i{animation:none}}
+.banner{display:flex;gap:14px;align-items:center;text-align:left;padding:18px}.banner img{width:52px;height:52px;background:#fff;border-radius:14px;padding:6px}.banner h2{margin:0;font-size:21px}.banner p{margin:4px 0 0;font-size:13px}
+main>.row{background:#fff;box-shadow:0 4px 12px #0a6fe01a;border-left:5px solid #0A6FE0;padding:16px}.dark main>.row{background:#0f2442}
 </style>
 <header id="t"></header><main id="m"></main><nav><button onclick="go(home)">Home</button><button onclick="go(repos)">Repos</button><button onclick="go(settings)">Settings</button></nav>
 <script>
@@ -31,9 +33,15 @@ if(localStorage.dark)document.body.classList.add('dark');
 let stack=[];
 function el(tag,txt,fn,cls){const e=document.createElement(tag);if(txt)e.textContent=txt;if(fn)e.onclick=fn;if(cls)e.className=cls;$('m').append(e);return e}
 function field(hint,val,tag='input'){const e=el(tag);e.placeholder=hint;e.value=val||'';return e}
-async function show(fn,push=true){if(push)stack.push(fn);$('m').textContent='';try{await fn()}catch(e){el('div',e.message,null,'row')}}
+async function show(fn,push=true){if(push)stack.push(fn);$('m').textContent='';try{await fn()}catch(e){el('div',e.message,null,'row');el('button','Open Settings',()=>show(settings),'go')}}
 function back(){if(stack.length<2)return false;stack.pop();show(stack.at(-1),false);return true}
 const title=s=>$('t').textContent=s;
+function banner(n,sub){const d=tools.find(t=>t[0]==n)[1].replace(/^(app|dash|console)\./,''),h=el('div','',null,'hero banner'),i=new Image(),t=document.createElement('div'),a=document.createElement('h2'),b=document.createElement('p');
+  i.src='https://www.google.com/s2/favicons?sz=128&domain='+d;i.alt='';a.textContent=n;b.textContent=sub;t.append(a,b);h.append(i,t)}
+function search(){const q=field('Search');q.oninput=()=>document.querySelectorAll('main>.row').forEach(x=>x.hidden=!x.textContent.toLowerCase().includes(q.value.toLowerCase()))}
+function other(n,d){title(n);banner(n,'Opens in your browser');
+  el('button','Open '+n+' dashboard',()=>location.href='https://'+d,'go');
+  el('button','Search '+n+' docs',()=>location.href='https://www.google.com/search?q='+n+'+documentation')}
 async function api(url,key,opt={}){
   if(!get(key))throw Error('Add your '+key+' token in Settings first.');
   const r=await fetch(url,{...opt,headers:{Authorization:'Bearer '+get(key),'Content-Type':'application/json'},cache:'no-store'});
@@ -48,7 +56,7 @@ function home(){title('CodeOrbit Studio');const h=el('div','',null,'hero');
   h.innerHTML='<div class="orbit"><i></i>&lt;/&gt;</div><h2>Welcome to Studio</h2><p>Pick a repo, preview it, and let AI edit it.</p>';
   const c=document.createElement('button');c.textContent='Start building';c.onclick=()=>show(repos);h.append(c);
   const g=el('div','',null,'grid');
-  for(const [n,d,fn] of tools){const b=el('button','',()=>fn?show(fn):location.href='https://'+d,'tool');
+  for(const [n,d,fn] of tools){const b=el('button','',()=>show(fn||(()=>other(n,d))),'tool');
     const i=new Image();i.alt='';i.onerror=()=>{const t=document.createElement('b');t.textContent=n[0];i.replaceWith(t)};
     i.src='https://www.google.com/s2/favicons?sz=128&domain='+d.replace(/^(app|dash|console)\./,'');b.append(i,n);g.append(b)}}
 function go(fn){stack=[home];if(fn==home)show(home,false);else show(fn)}
@@ -56,8 +64,8 @@ function settings(){title('Settings');
   const f=['github','vercel','supabase','render','gemini','model'].map(k=>{el('div',k);const i=field(k,get(k)||(k=='model'?'gemini-3.8-flash':''));if(k!='model')i.type='password';return[k,i]});
   el('button','Save',()=>{f.forEach(([k,i])=>K[k]=i.value.trim());if(prompt('vault:set',JSON.stringify(K))!='ok')return alert('Could not save');back()},'go');el('button','Dark mode',()=>localStorage.dark=document.body.classList.toggle('dark')?'1':'')}
 
-async function repos(){title('Repositories');
-  for(const r of await gh('/user/repos?sort=updated&per_page=100'))el('button',r.full_name,()=>show(()=>files(r,'')),'row')}
+async function repos(){title('GitHub');banner('GitHub','Repositories, code, preview and AI');search();
+  for(const r of await gh('/user/repos?sort=updated&per_page=100'))el('button',`${r.private?'🔒':'🌐'} ${r.full_name}  ${r.language||''}`,()=>show(()=>files(r,'')),'row')}
 async function files(r,path){title(path||r.name);
   el('button','Preview and AI agent',()=>show(()=>editor(r,'')),'go');
   el('button','Builds and deploys',()=>show(()=>builds(r)));
@@ -134,15 +142,15 @@ async function builds(r){title('Builds and deploys');const R='/repos/'+r.full_na
       show(()=>editor(r,'Fix this build error:\n'+log.slice(-3000)))}catch(e){alert(e.message)}},'row');
   if(get('vercel'))for(const d of (await api('https://api.vercel.com/v6/deployments?limit=5','vercel')).deployments)el('div',`Vercel ${d.name}: ${d.state}`,null,'row')}
 
-async function vercel(){title('Vercel');
+async function vercel(){title('Vercel');banner('Vercel','Projects and environment variables');search();
   for(const p of (await api('https://api.vercel.com/v9/projects','vercel')).projects)el('button',p.name,()=>show(()=>{title(p.name);
     const k=field('ENV name'),v=field('ENV value');
     el('button','Save env variable',async()=>{try{await api(`https://api.vercel.com/v10/projects/${p.id}/env?upsert=true`,'vercel',{method:'POST',body:JSON.stringify({key:k.value,value:v.value,type:'encrypted',target:['production','preview']})});alert('Saved. Redeploy to apply.')}catch(e){alert(e.message)}},'go')}),'row')}
-async function supa(){title('Supabase');
+async function supa(){title('Supabase');banner('Supabase','Databases and SQL');search();
   for(const p of await api('https://api.supabase.com/v1/projects','supabase'))el('button',p.name,()=>show(()=>{title(p.name);
     const q=field('SQL query','','textarea'),o=el('pre');
     const b=el('button','Run SQL',async()=>{if(!confirm('Run this SQL on '+p.name+'?'))return;try{o.textContent=JSON.stringify(await api(`https://api.supabase.com/v1/projects/${p.id}/database/query`,'supabase',{method:'POST',body:JSON.stringify({query:q.value})}),null,2)}catch(e){o.textContent=e.message}},'go');$('m').append(b,o)}),'row')}
-async function render(){title('Render');
+async function render(){title('Render');banner('Render','Tap a service to deploy it');search();
   for(const {service:s} of await api('https://api.render.com/v1/services?limit=50','render'))el('button',s.name+' (tap to deploy)',async()=>{if(!confirm('Deploy '+s.name+'?'))return;try{await api(`https://api.render.com/v1/services/${s.id}/deploys`,'render',{method:'POST',body:'{}'});alert('Deploy started')}catch(e){alert(e.message)}},'row')}
 show(home);
 </script>

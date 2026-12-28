@@ -20,7 +20,13 @@ public class MainActivity extends Activity {
     s.setJavaScriptEnabled(true);
     s.setDomStorageEnabled(true);
     s.setAllowUniversalAccessFromFileURLs(true);
-    w.setWebViewClient(new WebViewClient());
+    w.setWebViewClient(new WebViewClient() {
+      @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest q) {
+        if (!q.isForMainFrame() || !"https".equals(q.getUrl().getScheme())) return false;
+        startActivity(new Intent(Intent.ACTION_VIEW, q.getUrl()));
+        return true;
+      }
+    });
     w.setWebChromeClient(new WebChromeClient() {
       // prompt() is blocked in the sandboxed preview frames, so only the app page reaches the vault
       @Override public boolean onJsPrompt(WebView v, String url, String msg, String def, JsPromptResult res) {
