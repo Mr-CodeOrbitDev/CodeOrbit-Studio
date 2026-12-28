@@ -28,7 +28,7 @@ main>.row{background:#fff;box-shadow:0 4px 12px #0a6fe01a;border-left:5px solid 
 .spin{width:36px;height:36px;margin:20px auto;border:4px solid #0a6fe033;border-top-color:#0A6FE0;border-radius:50%;animation:spin .8s linear infinite}
 textarea.code{height:60vh;font:12px monospace;white-space:pre}
 </style>
-<header id="t"></header><main id="m"></main><nav><button onclick="go(home)">Home</button><button onclick="go(repos)">Repos</button><button onclick="go(settings)">Settings</button></nav>
+<header id="t"></header><main id="m"></main><nav><button onclick="go(home)">Home</button><button onclick="go(repos)">Repos</button><button onclick="go(more)">More</button><button onclick="go(settings)">Settings</button></nav>
 <script>
 const $=id=>document.getElementById(id), K=JSON.parse(prompt('vault:get')||'{}'), get=k=>K[k]||'';
 if(localStorage.dark)document.body.classList.add('dark');
@@ -71,6 +71,7 @@ async function repos(){title('GitHub');banner('GitHub','Repositories, code, prev
 async function files(r,path){title(path||r.name);
   el('button','Preview and AI agent',()=>show(()=>editor(r,'')),'go');
   el('button','Builds and deploys',()=>show(()=>builds(r)));
+  el('button','Repo tools',()=>show(()=>repoTools(r)));
   el('button','Open on GitHub (issues, PRs, Actions)',()=>location.href=r.html_url);
   for(const f of await gh(`/repos/${r.full_name}/contents/${encodeURI(path)}`))
     el('button',(f.type=='dir'?'📁 ':'📄 ')+f.name,()=>show(()=>f.type=='dir'?files(r,f.path):file(r,f.path)),'row')}
@@ -163,9 +164,11 @@ async function vercel(){title('Vercel');banner('Vercel','Projects and environmen
     el('button','Save env variable',async()=>{try{await api(`https://api.vercel.com/v10/projects/${p.id}/env?upsert=true`,'vercel',{method:'POST',body:JSON.stringify({key:k.value,value:v.value,type:'encrypted',target:['production','preview']})});alert('Saved. Redeploy to apply.')}catch(e){alert(e.message)}},'go')}),'row')}
 async function supa(){title('Supabase');banner('Supabase','Databases and SQL');search();
   for(const p of await api('https://api.supabase.com/v1/projects','supabase'))el('button',p.name,()=>show(()=>{title(p.name);
+    act('View tables',()=>show(()=>tables(p)));
     const q=field('SQL query','','textarea'),o=el('pre');
     const b=el('button','Run SQL',async()=>{if(!confirm('Run this SQL on '+p.name+'?'))return;try{o.textContent=JSON.stringify(await api(`https://api.supabase.com/v1/projects/${p.id}/database/query`,'supabase',{method:'POST',body:JSON.stringify({query:q.value})}),null,2)}catch(e){o.textContent=e.message}},'go');$('m').append(b,o)}),'row')}
 async function render(){title('Render');banner('Render','Tap a service to deploy it');search();
   for(const {service:s} of await api('https://api.render.com/v1/services?limit=50','render'))el('button',s.name+' (tap to deploy)',async()=>{if(!confirm('Deploy '+s.name+'?'))return;try{await api(`https://api.render.com/v1/services/${s.id}/deploys`,'render',{method:'POST',body:'{}'});alert('Deploy started')}catch(e){alert(e.message)}},'row')}
 show(home);
 </script>
+<script src="x.js"></script>

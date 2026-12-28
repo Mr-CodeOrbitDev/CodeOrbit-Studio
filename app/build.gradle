@@ -2,5 +2,5 @@ plugins { id 'com.android.application' }
 android {
   namespace 'com.codeorbit.studio'
   compileSdk 34
-  defaultConfig { applicationId 'com.codeorbit.studio'; minSdk 26; targetSdk 34; versionCode 5; versionName '2.3' }
+  defaultConfig { applicationId 'com.codeorbit.studio'; minSdk 26; targetSdk 34; versionCode 6; versionName '3.0' }
 }
