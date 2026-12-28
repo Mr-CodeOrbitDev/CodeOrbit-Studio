@@ -25,6 +25,8 @@ body.dark{background:#071426}.dark nav{background:#0f2442}.dark .hero button{bac
 @media(prefers-reduced-motion:reduce){.orbit i{animation:none}}
 .banner{display:flex;gap:14px;align-items:center;text-align:left;padding:18px}.banner img{width:52px;height:52px;background:#fff;border-radius:14px;padding:6px}.banner h2{margin:0;font-size:21px}.banner p{margin:4px 0 0;font-size:13px}
 main>.row{background:#fff;box-shadow:0 4px 12px #0a6fe01a;border-left:5px solid #0A6FE0;padding:16px}.dark main>.row{background:#0f2442}
+.spin{width:36px;height:36px;margin:20px auto;border:4px solid #0a6fe033;border-top-color:#0A6FE0;border-radius:50%;animation:spin .8s linear infinite}
+textarea.code{height:60vh;font:12px monospace;white-space:pre}
 </style>
 <header id="t"></header><main id="m"></main><nav><button onclick="go(home)">Home</button><button onclick="go(repos)">Repos</button><button onclick="go(settings)">Settings</button></nav>
 <script>
@@ -33,7 +35,7 @@ if(localStorage.dark)document.body.classList.add('dark');
 let stack=[];
 function el(tag,txt,fn,cls){const e=document.createElement(tag);if(txt)e.textContent=txt;if(fn)e.onclick=fn;if(cls)e.className=cls;$('m').append(e);return e}
 function field(hint,val,tag='input'){const e=el(tag);e.placeholder=hint;e.value=val||'';return e}
-async function show(fn,push=true){if(push)stack.push(fn);$('m').textContent='';try{await fn()}catch(e){el('div',e.message,null,'row');el('button','Open Settings',()=>show(settings),'go')}}
+async function show(fn,push=true){if(push)stack.push(fn);$('m').textContent='';const w=el('div','',null,'spin');try{await fn()}catch(e){el('div',e.message,null,'row');el('button','Open Settings',()=>show(settings),'go')}finally{w.remove()}}
 function back(){if(stack.length<2)return false;stack.pop();show(stack.at(-1),false);return true}
 const title=s=>$('t').textContent=s;
 function banner(n,sub){const d=tools.find(t=>t[0]==n)[1].replace(/^(app|dash|console)\./,''),h=el('div','',null,'hero banner'),i=new Image(),t=document.createElement('div'),a=document.createElement('h2'),b=document.createElement('p');
@@ -71,10 +73,22 @@ async function files(r,path){title(path||r.name);
   el('button','Builds and deploys',()=>show(()=>builds(r)));
   el('button','Open on GitHub (issues, PRs, Actions)',()=>location.href=r.html_url);
   for(const f of await gh(`/repos/${r.full_name}/contents/${encodeURI(path)}`))
-    el('button',(f.type=='dir'?'📁 ':'📄 ')+f.name,()=>show(()=>f.type=='dir'?files(r,f.path):editor(r,f.path)),'row')}
+    el('button',(f.type=='dir'?'📁 ':'📄 ')+f.name,()=>show(()=>f.type=='dir'?files(r,f.path):file(r,f.path)),'row')}
 
-const dec=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g,'')),c=>c.charCodeAt(0)));
+const dec=s=>new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(s.replace(/\n/g,'')),c=>c.charCodeAt(0)));
 const enc=s=>{let b='';new TextEncoder().encode(s).forEach(c=>b+=String.fromCharCode(c));return btoa(b)};
+async function read(r,path,ref){const f=await gh(`/repos/${r.full_name}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${ref}`);
+  if(f.encoding!='base64')throw Error(path+' is too large to edit here.');
+  try{return{text:dec(f.content),sha:f.sha}}catch(e){throw Error(path+' is not a text file.')}}
+async function file(r,path){title(path);let{text,sha}=await read(r,path,r.default_branch);
+  const t=field('',text,'textarea');t.className='code';t.spellcheck=false;
+  const note=el('div');
+  el('button','Ask AI about this file',()=>show(()=>editor(r,'In '+path+': ')),'go');
+  el('button','Copy code',()=>{t.select();document.execCommand('copy');note.textContent='Copied.'});
+  el('button','Save and push',async()=>{if(t.value==text)return note.textContent='No changes.';
+    if(!confirm('Push your edit to '+r.default_branch+'?'))return;
+    try{const d=await gh(`/repos/${r.full_name}/contents/${path.split('/').map(encodeURIComponent).join('/')}`,{method:'PUT',body:JSON.stringify({message:'Edit '+path,content:enc(t.value),sha,branch:r.default_branch})});
+      sha=d.content.sha;text=t.value;note.textContent='Pushed.'}catch(e){note.textContent=e.message}})}
 async function ai(text,onText){
   if(!get('gemini'))throw Error('Add your Gemini key in Settings.');
   const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${get('model')||'gemini-3.8-flash'}:streamGenerateContent?alt=sse`,{method:'POST',headers:{'x-goog-api-key':get('gemini'),'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text}]}]})});
@@ -106,9 +120,10 @@ async function editor(r,first){title(r.name);
   run.onclick=async()=>{run.disabled=true;changes=[];frame.classList.add('busy');
     try{note.textContent='Planning…';base=await head();
       const all=(await gh(`${R}/git/trees/${base}?recursive=1`)).tree.filter(f=>f.type=='blob').map(f=>f.path);
-      const plan=JSON.parse((await ai(`Files:\n${all.join('\n')}\nRequest: ${ask.value}\nReply with JSON only: {"plan":"short","files":["paths to edit or create, max 6"]}`)).replace(/```\w*/g,''));
+      const plan=JSON.parse((await ai(`Files:\n${all.join('\n')}\nRequest: ${ask.value}\nReply with JSON only: {"plan":"short","files":["paths to edit or create, max 6"]}`)).match(/\{[\s\S]*\}/)?.[0]||'null');
+      if(!plan?.files?.length)throw Error('AI did not return a plan. Try again.');
       if(!confirm(plan.plan+'\n\n'+plan.files.join('\n')))throw Error('Cancelled.');
-      const old={};for(const p of plan.files)old[p]=all.includes(p)?dec((await gh(`${R}/contents/${encodeURI(p)}?ref=${base}`)).content):'';
+      const old={};for(const p of plan.files)old[p]=all.includes(p)?(await read(r,p,base)).text:'';
       note.textContent='Writing…';let last=0;
       const out=await ai(`Request: ${ask.value}\nPlan: ${plan.plan}\nReturn every changed file completely, each as:\n<<<FILE path>>>\ncontent\n<<<END>>>\nCurrent files:\n`+plan.files.map(p=>`<<<FILE ${p}>>>\n${old[p]}\n<<<END>>>`).join('\n'),t=>{view.textContent=t;view.scrollTop=view.scrollHeight;
         const h=t.match(/<<<FILE [^>]*\.html>>>\n([\s\S]*?)(<<<END|$)/);if(h&&Date.now()-last>700){draft(h[1]);last=Date.now()}});
