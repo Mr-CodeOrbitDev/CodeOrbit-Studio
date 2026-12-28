@@ -12,8 +12,19 @@ pre{background:#0d2340;color:#dbeafe;padding:12px;border-radius:14px;overflow:au
 iframe{width:100%;height:55vh;border:2px solid #0A6FE0;border-radius:18px}
 .busy{animation:p 1s infinite alternate}@keyframes p{to{box-shadow:0 0 18px #3399f3}}
 body.dark{background:#071426;color:#dbeafe}.dark button:not(.go),.dark input,.dark textarea{background:#0f2442;color:#8cc4ff}.del{color:#ff9b9b}.add{color:#8ff0a4}main>*{animation:in .25s}@keyframes in{from{opacity:0;transform:translateY(6px)}}
+body{padding-bottom:76px;background:#f4f8fe}header{background:#0A6FE0}
+.hero{background:linear-gradient(160deg,#0A6FE0,#35a2f5);color:#fff;border-radius:28px;padding:22px;text-align:center}
+.hero h2{margin:8px 0 4px;font-size:25px}.hero p{margin:0 0 16px;opacity:.9}.hero button{background:#fff;border:0;border-radius:30px;font-weight:700}
+.orbit{width:110px;height:110px;margin:auto;border:2px dashed #ffffff88;border-radius:50%;display:grid;place-items:center;position:relative;font-size:34px;font-weight:800}
+.orbit i{position:absolute;inset:0;animation:spin 6s linear infinite}.orbit i:after{content:"";position:absolute;top:-8px;left:45px;width:16px;height:16px;border-radius:50%;background:#fff}
+@keyframes spin{to{transform:rotate(360deg)}}
+.grid{grid-template-columns:repeat(3,1fr)}.grid .tool{border:0;border-radius:22px;padding:14px 4px;background:#fff;color:#12263f;font-size:13px;box-shadow:0 6px 16px #0a6fe01f}
+.tool img,.tool b{display:grid;place-items:center;width:44px;height:44px;margin:0 auto 8px;border-radius:12px;background:#fff;padding:4px}.tool b{background:#0A6FE0;color:#fff}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-radius:24px 24px 0 0;box-shadow:0 -4px 18px #0a6fe026;padding:8px}nav button{border:0;background:none;font-weight:700}
+body.dark{background:#071426}.dark nav{background:#0f2442}.dark .hero button{background:#fff;color:#0A6FE0}.dark nav button{background:none}
+@media(prefers-reduced-motion:reduce){.orbit i{animation:none}}
 </style>
-<header id="t"></header><main id="m"></main>
+<header id="t"></header><main id="m"></main><nav><button onclick="go(home)">Home</button><button onclick="go(repos)">Repos</button><button onclick="go(settings)">Settings</button></nav>
 <script>
 const $=id=>document.getElementById(id), K=JSON.parse(prompt('vault:get')||'{}'), get=k=>K[k]||'';
 if(localStorage.dark)document.body.classList.add('dark');
@@ -33,9 +44,14 @@ const gh=(p,o)=>api('https://api.github.com'+p,'github',o);
 
 const tools=[['GitHub','github.com',repos],['Vercel','vercel.com',vercel],['Supabase','supabase.com',supa],['Render','render.com',render],
 ['Netlify','app.netlify.com'],['Cloudflare','dash.cloudflare.com'],['Firebase','console.firebase.google.com'],['Railway','railway.app']];
-function home(){title('CodeOrbit Studio');const g=el('div','',null,'grid');
-  for(const [n,d,fn] of tools){const b=el('button','',()=>fn?show(fn):location.href='https://'+d,'tool');const i=new Image();i.src='https://'+d+'/favicon.ico';i.alt='';b.append(i,n);g.append(b)}
-  el('button','Settings',()=>show(settings),'go')}
+function home(){title('CodeOrbit Studio');const h=el('div','',null,'hero');
+  h.innerHTML='<div class="orbit"><i></i>&lt;/&gt;</div><h2>Welcome to Studio</h2><p>Pick a repo, preview it, and let AI edit it.</p>';
+  const c=document.createElement('button');c.textContent='Start building';c.onclick=()=>show(repos);h.append(c);
+  const g=el('div','',null,'grid');
+  for(const [n,d,fn] of tools){const b=el('button','',()=>fn?show(fn):location.href='https://'+d,'tool');
+    const i=new Image();i.alt='';i.onerror=()=>{const t=document.createElement('b');t.textContent=n[0];i.replaceWith(t)};
+    i.src='https://www.google.com/s2/favicons?sz=128&domain='+d.replace(/^(app|dash|console)\./,'');b.append(i,n);g.append(b)}}
+function go(fn){stack=[home];if(fn==home)show(home,false);else show(fn)}
 function settings(){title('Settings');
   const f=['github','vercel','supabase','render','gemini','model'].map(k=>{el('div',k);const i=field(k,get(k)||(k=='model'?'gemini-3.8-flash':''));if(k!='model')i.type='password';return[k,i]});
   el('button','Save',()=>{f.forEach(([k,i])=>K[k]=i.value.trim());if(prompt('vault:set',JSON.stringify(K))!='ok')return alert('Could not save');back()},'go');el('button','Dark mode',()=>localStorage.dark=document.body.classList.toggle('dark')?'1':'')}

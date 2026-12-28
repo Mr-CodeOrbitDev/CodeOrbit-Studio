@@ -14,6 +14,7 @@ public class MainActivity extends Activity {
   private WebView w;
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
+    getWindow().setStatusBarColor(0xFF0A6FE0);
     w = new WebView(this);
     WebSettings s = w.getSettings();
     s.setJavaScriptEnabled(true);
