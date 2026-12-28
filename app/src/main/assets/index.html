@@ -11,10 +11,12 @@ button,input,textarea,.row{font:inherit;border-radius:14px;padding:12px;border:1
 pre{background:#0d2340;color:#dbeafe;padding:12px;border-radius:14px;overflow:auto;max-height:40vh;font-size:12px}
 iframe{width:100%;height:55vh;border:2px solid #0A6FE0;border-radius:18px}
 .busy{animation:p 1s infinite alternate}@keyframes p{to{box-shadow:0 0 18px #3399f3}}
+body.dark{background:#071426;color:#dbeafe}.dark button:not(.go),.dark input,.dark textarea{background:#0f2442;color:#8cc4ff}.del{color:#ff9b9b}.add{color:#8ff0a4}main>*{animation:in .25s}@keyframes in{from{opacity:0;transform:translateY(6px)}}
 </style>
 <header id="t"></header><main id="m"></main>
 <script>
-const $=id=>document.getElementById(id), get=k=>localStorage[k]||'';
+const $=id=>document.getElementById(id), K=JSON.parse(prompt('vault:get')||'{}'), get=k=>K[k]||'';
+if(localStorage.dark)document.body.classList.add('dark');
 let stack=[];
 function el(tag,txt,fn,cls){const e=document.createElement(tag);if(txt)e.textContent=txt;if(fn)e.onclick=fn;if(cls)e.className=cls;$('m').append(e);return e}
 function field(hint,val,tag='input'){const e=el(tag);e.placeholder=hint;e.value=val||'';return e}
@@ -36,54 +38,85 @@ function home(){title('CodeOrbit Studio');const g=el('div','',null,'grid');
   el('button','Settings',()=>show(settings),'go')}
 function settings(){title('Settings');
   const f=['github','vercel','supabase','render','gemini','model'].map(k=>{el('div',k);const i=field(k,get(k)||(k=='model'?'gemini-3.8-flash':''));if(k!='model')i.type='password';return[k,i]});
-  el('button','Save',()=>{f.forEach(([k,i])=>localStorage[k]=i.value.trim());back()},'go')}
+  el('button','Save',()=>{f.forEach(([k,i])=>K[k]=i.value.trim());if(prompt('vault:set',JSON.stringify(K))!='ok')return alert('Could not save');back()},'go');el('button','Dark mode',()=>localStorage.dark=document.body.classList.toggle('dark')?'1':'')}
 
 async function repos(){title('Repositories');
   for(const r of await gh('/user/repos?sort=updated&per_page=100'))el('button',r.full_name,()=>show(()=>files(r,'')),'row')}
 async function files(r,path){title(path||r.name);
-  el('button','Preview and AI editor',()=>show(()=>editor(r,'index.html')),'go');
+  el('button','Preview and AI agent',()=>show(()=>editor(r,'')),'go');
+  el('button','Builds and deploys',()=>show(()=>builds(r)));
   el('button','Open on GitHub (issues, PRs, Actions)',()=>location.href=r.html_url);
   for(const f of await gh(`/repos/${r.full_name}/contents/${encodeURI(path)}`))
     el('button',(f.type=='dir'?'📁 ':'📄 ')+f.name,()=>show(()=>f.type=='dir'?files(r,f.path):editor(r,f.path)),'row')}
 
 const dec=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g,'')),c=>c.charCodeAt(0)));
 const enc=s=>{let b='';new TextEncoder().encode(s).forEach(c=>b+=String.fromCharCode(c));return btoa(b)};
+async function ai(text,onText){
+  if(!get('gemini'))throw Error('Add your Gemini key in Settings.');
+  const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${get('model')||'gemini-3.8-flash'}:streamGenerateContent?alt=sse`,{method:'POST',headers:{'x-goog-api-key':get('gemini'),'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text}]}]})});
+  if(!res.ok)throw Error('AI error '+res.status+': check key, model or free limit.');
+  const rd=res.body.getReader(),td=new TextDecoder();let buf='',out='',end='';
+  for(;;){const{done,value}=await rd.read();if(done)break;
+    buf+=td.decode(value,{stream:true});const lines=buf.split('\n');buf=lines.pop();
+    for(const l of lines)if(l.startsWith('data:')){const c=JSON.parse(l.slice(5)).candidates?.[0];out+=c?.content?.parts?.map(p=>p.thought?'':p.text||'').join('')||'';end=c?.finishReason||end}
+    onText?.(out)}
+  if(end!='STOP')throw Error('AI reply was incomplete. Try a smaller change.');
+  return out}
+function diff(box,path,a,b){const x=a.split('\n'),y=b.split('\n');let i=0,j=0;
+  while(i<x.length&&x[i]===y[i])i++;
+  while(j<x.length-i&&j<y.length-i&&x.at(-1-j)===y.at(-1-j))j++;
+  const add=(t,c)=>{const n=document.createElement('div');n.textContent=t;n.className=c;box.append(n)};
+  add('== '+path,'');x.slice(i,x.length-j).forEach(l=>add('- '+l,'del'));y.slice(i,y.length-j).forEach(l=>add('+ '+l,'add'))}
 async function editor(r,first){title(r.name);
-  const path=field('File path, e.g. index.html',first), url=field('Live site URL',get('url:'+r.full_name)||r.homepage);
-  const frame=el('iframe');
+  const R='/repos/'+r.full_name, br=r.default_branch;
+  const url=field('Live site URL',localStorage['url:'+r.full_name]||r.homepage), frame=el('iframe');
   const live=()=>{localStorage['url:'+r.full_name]=url.value;frame.removeAttribute('srcdoc');frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-forms');frame.src=url.value||'about:blank'};
-  const draft=code=>{frame.setAttribute('sandbox','allow-scripts');frame.srcdoc=(url.value?`<base href="${encodeURI(url.value)}">`:'')+code};
-  el('button','Preview',live,'go');
-  const ask=field('Tell the AI what to change in this file',"",'textarea'), run=el('button','Run AI',null,'go'), push=el('button','Push to GitHub'), note=el('div'), view=el('pre');
-  let sha,code='',ready=false;
-  async function load(){ready=false;const f=await gh(`/repos/${r.full_name}/contents/${encodeURI(path.value)}`);sha=f.sha;code=dec(f.content);view.textContent=code}
-  path.onchange=()=>load().catch(e=>note.textContent=e.message);
-  run.onclick=async()=>{
-    if(!get('gemini'))return note.textContent='Add your Gemini key in Settings.';
-    run.disabled=true;ready=false;frame.classList.add('busy');note.textContent='AI is writing…';
-    try{
-      await load();
-      const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${get('model')||'gemini-3.8-flash'}:streamGenerateContent?alt=sse`,{method:'POST',headers:{'x-goog-api-key':get('gemini'),'Content-Type':'application/json'},
-        body:JSON.stringify({contents:[{parts:[{text:`Edit the file ${path.value}. Request: ${ask.value}\nReturn ONLY the complete new file, no markdown fences.\n\n${code}`}]}]})});
-      if(!res.ok)throw Error('AI error '+res.status+': check key, model or free limit.');
-      const rd=res.body.getReader(),td=new TextDecoder();let buf='',out='',end='',last=0;
-      for(;;){const{done,value}=await rd.read();if(done)break;
-        buf+=td.decode(value,{stream:true});const lines=buf.split('\n');buf=lines.pop();
-        for(const l of lines)if(l.startsWith('data:')){const c=JSON.parse(l.slice(5)).candidates?.[0];out+=c?.content?.parts?.map(p=>p.thought?'':p.text||'').join('')||'';end=c?.finishReason||end}
-        view.textContent=out;view.scrollTop=view.scrollHeight;
-        if(path.value.endsWith('.html')&&Date.now()-last>700){draft(out);last=Date.now()}}
-      if(end!='STOP'||!out)throw Error('AI reply was incomplete, nothing to push.');
-      code=out.replace(/^```\w*\n|\n```\s*$/g,'');view.textContent=code;ready=true;
-      if(path.value.endsWith('.html'))draft(code);
-      note.textContent='Check the code and preview, then push.';
+  const draft=c=>{frame.setAttribute('sandbox','allow-scripts');frame.srcdoc=(url.value?`<base href="${encodeURI(url.value)}">`:'')+c};
+  el('button','Preview',live);
+  const ask=field('What should the AI change?',first,'textarea'), run=el('button','Plan and write',null,'go'), note=el('div'), view=el('pre');
+  const safe=el('button','Push to a new branch',null,'go'), main=el('button','Push to '+br), undo=el('button','Undo last AI push');
+  let base,changes=[];
+  const head=async()=>(await gh(`${R}/git/ref/heads/${br}`)).object.sha;
+  const commit=async(tree,parent,message)=>(await gh(R+'/git/commits',{method:'POST',body:JSON.stringify({message,tree,parents:[parent]})})).sha;
+  const move=sha=>gh(`${R}/git/refs/heads/${br}`,{method:'PATCH',body:JSON.stringify({sha})});
+  run.onclick=async()=>{run.disabled=true;changes=[];frame.classList.add('busy');
+    try{note.textContent='Planning…';base=await head();
+      const all=(await gh(`${R}/git/trees/${base}?recursive=1`)).tree.filter(f=>f.type=='blob').map(f=>f.path);
+      const plan=JSON.parse((await ai(`Files:\n${all.join('\n')}\nRequest: ${ask.value}\nReply with JSON only: {"plan":"short","files":["paths to edit or create, max 6"]}`)).replace(/```\w*/g,''));
+      if(!confirm(plan.plan+'\n\n'+plan.files.join('\n')))throw Error('Cancelled.');
+      const old={};for(const p of plan.files)old[p]=all.includes(p)?dec((await gh(`${R}/contents/${encodeURI(p)}?ref=${base}`)).content):'';
+      note.textContent='Writing…';let last=0;
+      const out=await ai(`Request: ${ask.value}\nPlan: ${plan.plan}\nReturn every changed file completely, each as:\n<<<FILE path>>>\ncontent\n<<<END>>>\nCurrent files:\n`+plan.files.map(p=>`<<<FILE ${p}>>>\n${old[p]}\n<<<END>>>`).join('\n'),t=>{view.textContent=t;view.scrollTop=view.scrollHeight;
+        const h=t.match(/<<<FILE [^>]*\.html>>>\n([\s\S]*?)(<<<END|$)/);if(h&&Date.now()-last>700){draft(h[1]);last=Date.now()}});
+      changes=[...out.matchAll(/<<<FILE (.+?)>>>\n([\s\S]*?)\n?<<<END>>>/g)].map(m=>({path:m[1],content:m[2]+'\n'})).filter(c=>plan.files.includes(c.path));
+      if(!changes.length)throw Error('No file changes returned.');
+      view.textContent='';changes.forEach(c=>diff(view,c.path,old[c.path],c.content));
+      note.textContent='Review the diff, then push.';
     }catch(e){note.textContent=e.message}
     run.disabled=false;frame.classList.remove('busy')};
-  push.onclick=async()=>{
-    if(!ready)return note.textContent='Run the AI first.';
-    if(!confirm('Push '+path.value+' to '+r.full_name+'?'))return;
-    try{const d=await gh(`/repos/${r.full_name}/contents/${encodeURI(path.value)}`,{method:'PUT',body:JSON.stringify({message:'AI: '+ask.value.slice(0,60),content:enc(code),sha})});
-      sha=d.content.sha;ready=false;note.textContent='Pushed. Tap Preview after the deploy finishes.'}catch(e){note.textContent=e.message}};
-  live();await load()}
+  const send=async toMain=>{
+    if(!changes.length)return note.textContent='Run the AI first.';
+    if(!confirm(`Push ${changes.length} file(s)?`))return;
+    try{const t=(await gh(`${R}/git/commits/${base}`)).tree.sha;
+      const tree=(await gh(R+'/git/trees',{method:'POST',body:JSON.stringify({base_tree:t,tree:changes.map(c=>({...c,mode:'100644',type:'blob'}))})})).sha;
+      const sha=await commit(tree,base,'AI: '+ask.value.slice(0,60));
+      if(toMain){await move(sha);localStorage['undo:'+r.full_name]=JSON.stringify({sha,base})}
+      else await gh(R+'/git/refs',{method:'POST',body:JSON.stringify({ref:'refs/heads/ai-'+Date.now(),sha})});
+      changes=[];note.textContent='Pushed.'}catch(e){note.textContent=e.message}};
+  safe.onclick=()=>send(false);main.onclick=()=>send(true);
+  undo.onclick=async()=>{try{const u=JSON.parse(localStorage['undo:'+r.full_name]||'null');
+    if(!u||await head()!=u.sha)throw Error('Nothing safe to undo.');
+    if(!confirm('Undo the last AI push?'))return;
+    await move(await commit((await gh(`${R}/git/commits/${u.base}`)).tree.sha,u.sha,'Undo AI change'));note.textContent='Undone.'}catch(e){note.textContent=e.message}};
+  live()}
+async function builds(r){title('Builds and deploys');const R='/repos/'+r.full_name;
+  el('button','Refresh',()=>show(()=>builds(r),false),'go');
+  for(const x of (await gh(R+'/actions/runs?per_page=8')).workflow_runs)el('button',`${x.conclusion=='success'?'✅':x.conclusion=='failure'?'❌':'⏳'} ${x.name}: ${x.display_title}`,async()=>{
+    if(x.conclusion!='failure')return location.href=x.html_url;
+    try{const j=(await gh(`${R}/actions/runs/${x.id}/jobs`)).jobs.find(j=>j.conclusion=='failure');
+      const log=await (await fetch(`https://api.github.com${R}/actions/jobs/${j.id}/logs`,{headers:{Authorization:'Bearer '+get('github')}})).text();
+      show(()=>editor(r,'Fix this build error:\n'+log.slice(-3000)))}catch(e){alert(e.message)}},'row');
+  if(get('vercel'))for(const d of (await api('https://api.vercel.com/v6/deployments?limit=5','vercel')).deployments)el('div',`Vercel ${d.name}: ${d.state}`,null,'row')}
 
 async function vercel(){title('Vercel');
   for(const p of (await api('https://api.vercel.com/v9/projects','vercel')).projects)el('button',p.name,()=>show(()=>{title(p.name);
